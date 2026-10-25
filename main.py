@@ -24,6 +24,47 @@ def setup_logging(SUPPRESS_API):
 # Optional: Set a cache directory globally so I don't forget
 fastf1.Cache.enable_cache('/home/syedali/.cache/fastf1/')
 
+def get_season_tire_stress(year: int):
+    """
+    Finds the driver who did the most laps on a single set of tires 
+    (proxy for highest tire stress/potential pressure drop-off).
+    """
+    schedule = fastf1.get_event_schedule(year)
+    race_events = schedule[schedule['EventFormat'].isin(['conventional', 'sprint'])]
+    
+    stress_data = []
+
+    print(f"--- Analyzing Tire Usage for {year} (This may take a moment) ---")
+    
+    for _, event in race_events.iterrows():
+        try:
+            session = fastf1.get_session(year, event['RoundNumber'], 'R')
+            session.load(telemetry=False, weather=False)
+            laps = session.laps
+            
+            # Group by driver and stint to find the longest stint
+            stints = laps.groupby(['Driver', 'Stint', 'Compound']).size().reset_index(name='LapCount')
+            max_stint = stints.loc[stints['LapCount'].idxmax()]
+            
+            stress_data.append({
+                'GP': event['EventName'],
+                'Driver': max_stint['Driver'],
+                'Laps': max_stint['LapCount'],
+                'Compound': max_stint['Compound']
+            })
+        except Exception:
+            continue
+
+    df = pd.DataFrame(stress_data)
+    if not df.empty:
+        extreme = df.loc[df['Laps'].idxmax()]
+        print(f"\nMAXIMUM TIRE STRESS FOUND:")
+        print(f"Race: {extreme['GP']}")
+        print(f"Driver: {extreme['Driver']}")
+        print(f"Stint Length: {extreme['Laps']} laps on {extreme['Compound']} tires.")
+    else:
+        print("No tire data found for this season.")
+
 def is_valid_race(year: int, race_input: str) -> tuple[bool, str]:
     """
     Checks if a race input is valid for a given year.
@@ -179,6 +220,9 @@ def run_cli(args_list=None):
     parser.add_argument("-ra", "--race-all", action="store_true", help="For all races (e.g., 'Spa', 'Monaco')")
     parser.add_argument("-sai", "--show-api-info", action="store_false", help="Default disables API info prints, specify this flag to observe the API calls")
 
+    parser.add_argument("-ts", "--tire-stress", action="store_true", help="Find the longest tire stint of the season")
+
+
     parser.print_help()
 
     args = parser.parse_args(args_list)
@@ -187,6 +231,10 @@ def run_cli(args_list=None):
     setup_logging(args.show_api_info)
 
     year = args.year
+
+    # Add to run_cli() logic:
+    if args.tire_stress:
+        get_season_tire_stress(args.year)
 
     # Print all the drivers for a specified season:
     if args.list_drivers:
